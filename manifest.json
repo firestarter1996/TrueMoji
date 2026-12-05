@@ -67,7 +67,7 @@
     "contextMenus",
     "declarativeNetRequest"
   ],
-  "version": "2.0.1.6",
+  "version": "2.0.1.7",
   "web_accessible_resources": [
     {
       "matches": [
