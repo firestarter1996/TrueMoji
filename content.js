@@ -1,6 +1,7 @@
 (function () {
  'use strict';
 
+ // TrueMoji (Keep fork) 2.0.1.7, 12-05-2026: emoji stay drawn while a Keep note opens (see ovRefresh).
  // TrueMoji (Keep fork) 2.0.1.5, 11-05-2026: speed pass.
  // What changed against 2.0.1.4 (behaviour is the same, the work per change is much smaller):
  //  1. Page changes are collected by the MutationObserver and handled once per animation frame,
@@ -676,6 +677,34 @@
  geom += (b.left | 0) + ',' + (b.top | 0) + ',' + (b.width | 0) + ',' + (b.height | 0) + ',' + roots[g].textContent.length + ';';
  }
  geom += window.innerWidth + 'x' + window.innerHeight;
+ // 2.0.1.7 (12-05-2026, owner: "when I open a note, the emojis disappear briefly"): Keep animates a note open
+ // and closed. The glyphs stayed transparent while their images sat where the animation started, so for about
+ // 0.3 s nothing was drawn. While an editor box is still moving or changing size (and he is not typing or scrolling), the real glyphs
+ // are shown and the images hidden; the images go back once the boxes hold still for two frames. This loop runs
+ // only during that movement and stops by itself.
+ var sizes = '';
+ for (var g2 = 0; g2 < roots.length; g2++) { var b2 = roots[g2].getBoundingClientRect(); sizes += Math.round(b2.left * 2) + ',' + Math.round(b2.top * 2) + ',' + Math.round(b2.width * 2) + 'x' + Math.round(b2.height * 2) + ';'; }
+ var nowT = Date.now();
+ var typing = (nowT - ovLastInputAt) < 300 || (nowT - ovLastScrollAt) < 200;
+ if (sizes !== ovLastSizes && !typing && roots.length) {
+ ovLastSizes = sizes;
+ ovLastGeom = '';
+ ovStill = 0;
+ // a note that just appeared may start its opening animation a few frames later: wait a little longer for it
+ if (roots.length !== ovLastRootCount) { ovLastRootCount = roots.length; ovStillNeed = 5; }
+ if (ovLastKey !== '~moving') {
+ if (ovHighlight) ovHighlight.clear();
+ ovPool.forEach(function (arr) {
+ for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].__tmCss !== 'hidden') { arr[i].style.setProperty('display', 'none', 'important'); arr[i].__tmCss = 'hidden'; }
+ });
+ ovLastKey = '~moving';
+ }
+ ovSchedule();
+ return;
+ }
+ ovLastSizes = sizes;
+ if (ovLastKey === '~moving' && ++ovStill < ovStillNeed) { ovSchedule(); return; }
+ ovStillNeed = 2;
  if (geom === ovLastGeom && !ovForce) return;
  ovForce = false;
  ovLastGeom = geom;
@@ -752,19 +781,31 @@
  }
 
  var ovForce = false;
+ var ovLastSizes = '';
+ var ovLastInputAt = 0;
+ var ovLastScrollAt = 0;
+ var ovStill = 0;
+ var ovStillNeed = 2;
+ var ovLastRootCount = 0;
  function ovSchedule(e) {
  if (e && e.type === 'load') ovForce = true;
  if (ovQueued) return;
  ovQueued = true;
  requestAnimationFrame(ovRefresh);
  }
- function ovForceSchedule() { ovForce = true; ovSchedule(); }
+ function ovForceSchedule(e) {
+ if (e && (e.type === 'input' || e.type === 'keyup' || e.type === 'compositionend')) ovLastInputAt = Date.now();
+ ovForce = true; ovSchedule();
+ }
 
  function ovStart() {
  if (!KEEP_MODE || ovStarted) return;
  ovStarted = true;
- ['scroll', 'resize', 'transitionend', 'animationend'].forEach(function (ev) {
+ ['resize', 'transitionrun', 'transitionstart', 'transitionend', 'animationstart', 'animationend'].forEach(function (ev) {
  window.addEventListener(ev, ovSchedule, { capture: true, passive: true });
+ });
+ ['scroll', 'wheel'].forEach(function (ev) {
+ window.addEventListener(ev, function () { ovLastScrollAt = Date.now(); ovSchedule(); }, { capture: true, passive: true });
  });
  ['input', 'keyup', 'focusin', 'focusout', 'click', 'compositionend'].forEach(function (ev) {
  window.addEventListener(ev, ovForceSchedule, { capture: true, passive: true });
