@@ -2,7 +2,7 @@
 
 A fork of [TrueMoji](https://github.com/voidksa/TrueMoji) by **voidksa**, the Chrome extension that swaps your system emoji for Apple, Google, Twemoji, Fluent and other image sets. All the credit for the extension itself goes to voidksa. This fork adds three things I needed every day and could not get from the store build.
 
-Based on TrueMoji 2.0.1. Fork version 2.0.1.6.
+Based on TrueMoji 2.0.1. Fork version 2.0.1.7.
 
 ## What this fork adds
 
@@ -26,6 +26,10 @@ This fork asks Docs for its annotated canvas. `docs-annotate.js` runs in the pag
 ### Apple emoji in the Google Docs title
 
 The doc title is a text field, which cannot hold images, with a hidden sizing label behind it that holds the same text. The store build swaps the emoji in that label, so the title showed each emoji twice, once from the system font and once as an Apple image. This fork makes the field's own text transparent while you are not editing the title, so only the label with the Apple emoji shows. While you edit the title the label hides and the field works exactly as normal.
+
+### Emoji stay drawn while a Keep note opens
+
+Keep animates a note open. Before 2.0.1.7 each emoji went invisible for about 0.3 seconds during that animation, because its character was hidden while its Apple image still sat where the animation began. Now the real characters show while a note is moving or changing size, and the images return once it holds still for two frames. The check runs only during the movement. Measured on a Keep style test page: 16 to 19 invisible frames per open before, 0 after.
 
 ### A speed pass
 
