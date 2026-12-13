@@ -2,7 +2,7 @@
 
 A fork of [TrueMoji](https://github.com/voidksa/TrueMoji) by **voidksa**, the Chrome extension that swaps your system emoji for Apple, Google, Twemoji, Fluent and other image sets. All the credit for the extension itself goes to voidksa. This fork adds three things I needed every day and could not get from the store build.
 
-Based on TrueMoji 2.0.1. Fork version 2.0.1.7.
+Based on TrueMoji 2.0.1. Fork version 2.0.2.0.
 
 ## What this fork adds
 
@@ -15,7 +15,8 @@ This fork never touches the text inside an editor:
 * Closed note cards on the board get normal image replacement. Keep draws them with read only editor markup, so on keep.google.com only truly editable elements count as editors.
 * In an open note the real emoji characters stay in the note. Each glyph is made transparent with the CSS Custom Highlight API and the Apple image is drawn on top in a click through layer. Typing, the caret, copy and paste and Keep's saving all see plain text.
 * A glyph is hidden only while its image is loaded and on screen, so the worst case is the system emoji, never a missing one.
-* Images are cached per page and prewarmed from the board, so an opened note shows Apple images on its first frame with no flash.
+* Images are cached per page and prewarmed from the board, so they are ready the moment an opened note holds still.
+* After a paste, Keep rewrites the field with the same text. The hidden glyph list is rebuilt whenever it no longer matches the text, so no system emoji shows through under its Apple image (2.0.1.9).
 
 ### Google Docs emoji in their real colors under Dark Reader's Filter mode
 
@@ -27,9 +28,13 @@ This fork asks Docs for its annotated canvas. `docs-annotate.js` runs in the pag
 
 The doc title is a text field, which cannot hold images, with a hidden sizing label behind it that holds the same text. The store build swaps the emoji in that label, so the title showed each emoji twice, once from the system font and once as an Apple image. This fork makes the field's own text transparent while you are not editing the title, so only the label with the Apple emoji shows. While you edit the title the label hides and the field works exactly as normal.
 
-### Emoji stay drawn while a Keep note opens
+### Emoji stay still and visible while a Keep note opens or closes
 
-Keep animates a note open. Before 2.0.1.7 each emoji went invisible for about 0.3 seconds during that animation, because its character was hidden while its Apple image still sat where the animation began. Now the real characters show while a note is moving or changing size, and the images return once it holds still for two frames. The check runs only during the movement. Measured on a Keep style test page: 16 to 19 invisible frames per open before, 0 after.
+Measured in a real Keep account: opening a big note blocks the page for about 1.3 seconds while Keep builds it, and the browser animates the note open on its own during that time. No script can run then, so before 2.0.2.0 the Apple images stayed where the note card had been while the characters under them stayed hidden. The title emoji were blank for about a second and then popped in, which looked like the emoji shaking.
+
+Now, from the first frame a note starts to open or close until it holds still, the real emoji characters show and no image is drawn. Once it holds still, one pass draws every Apple image and hides its character in the same frame. Each image is centered on where the emoji font really draws its character (measured once per font with a canvas), so the swap moves nothing. Typing and scrolling are not affected.
+
+Measured on three notes with screen captures at about 30 frames a second: 0 blank frames and 0 frames where an emoji moved; the swap to the Apple image changes the drawn box by at most 1 pixel at an edge, from the different artwork. Before: the title emoji were blank for about 1.3 seconds after the click.
 
 ### A speed pass
 
@@ -53,7 +58,7 @@ Everywhere else the fork behaves like TrueMoji 2.0.1: same packs, picker, popup,
 
 ## Install (unpacked)
 
-1. Download `TrueMoji-keep-fork-2.0.1.6.zip` from the [latest release](https://github.com/firestarter1996/TrueMoji/releases/latest) and unzip it, or clone this repo.
+1. Clone this repo, or download it as a zip from the green Code button and unzip it.
 2. Open `chrome://extensions` and turn on Developer mode.
 3. Click Load unpacked and pick the folder that holds `manifest.json`.
 4. If the store copy of TrueMoji is installed, turn it off so only one copy runs.

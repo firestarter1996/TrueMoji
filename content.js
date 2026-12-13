@@ -1,6 +1,7 @@
 (function () {
  'use strict';
 
+ // TrueMoji (Keep fork) 2.0.2.0, 12-13-2026: no blank or moving emoji while a Keep note opens or closes (see ovSettling, ovInk).
  // TrueMoji (Keep fork) 2.0.1.7, 12-05-2026: emoji stay drawn while a Keep note opens (see ovRefresh).
  // TrueMoji (Keep fork) 2.0.1.5, 11-05-2026: speed pass.
  // What changed against 2.0.1.4 (behaviour is the same, the work per change is much smaller):
@@ -535,7 +536,10 @@
  if (KEEP_MODE) ovRootsDirty = true;
  scheduleShadowScan(isNotebookLmHost() ? 50 : 1500);
  }
- if (KEEP_MODE && ovStarted && (editorTouched || sawElement)) ovSchedule();
+ // 2.0.1.9: a change inside an editor always gets a full pass. Keep rewrites a field from its own copy of the text
+ // after a paste (same text, same place), which left the geometry check thinking nothing changed.
+ if (KEEP_MODE && ovStarted && editorTouched) { ovForce = true; ovSchedule(); }
+ else if (KEEP_MODE && ovStarted && sawElement) ovSchedule();
  });
  mo.observe(root, { childList: true, characterData: true, subtree: true });
  }
@@ -590,6 +594,7 @@
  var ovRootsDirty = true;
  var ovLastKey = '';
  var ovLastGeom = '';
+ var ovShown = [];
 
  function ovEnsure() {
  if (!ovLayer || !ovLayer.isConnected) {
@@ -634,6 +639,7 @@
  function ovMakeImg(token) {
  var img = buildEmojiImg(token);
  if (!img) return null;
+ img.decoding = 'sync'; // 2.0.2.0: shown in the same frame its glyph is hidden, never a blank frame
  img.addEventListener('load', ovSchedule);
  ovLayer.appendChild(img);
  return img;
@@ -664,6 +670,30 @@
  }
 
  var fsCache = new WeakMap();
+ // 2.0.2.0: where the glyph's ink really sits inside its line box (the emoji font draws it a little above the box
+ // centre). Measured once per font and emoji with a canvas, then the Apple image is centred on that ink, so the swap
+ // from the real glyph to the image moves nothing (measured 2 px lower before).
+ var fontCache = new WeakMap();
+ var inkCache = new Map();
+ var inkCtx = null;
+ function ovInk(parent, token) {
+ var font = fontCache.get(parent);
+ if (!font) { var cs = getComputedStyle(parent); font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily; fontCache.set(parent, font); }
+ var k = font + '|' + token;
+ var v = inkCache.get(k);
+ if (v !== undefined) return v;
+ v = null;
+ try {
+ if (!inkCtx) inkCtx = document.createElement('canvas').getContext('2d');
+ inkCtx.font = font;
+ var mt = inkCtx.measureText(token);
+ var fa = mt.fontBoundingBoxAscent, fd = mt.fontBoundingBoxDescent;
+ if (fa > 0 && fd >= 0 && mt.actualBoundingBoxAscent > 0) v = { bf: fa / (fa + fd), mid: (mt.actualBoundingBoxDescent - mt.actualBoundingBoxAscent) / 2 };
+ } catch (e) {}
+ if (inkCache.size > 500) inkCache.clear();
+ inkCache.set(k, v);
+ return v;
+ }
  function ovRefresh() {
  ovQueued = false;
  if (!ready || !cfg.enabled || document.hidden) return;
@@ -686,25 +716,41 @@
  for (var g2 = 0; g2 < roots.length; g2++) { var b2 = roots[g2].getBoundingClientRect(); sizes += Math.round(b2.left * 2) + ',' + Math.round(b2.top * 2) + ',' + Math.round(b2.width * 2) + 'x' + Math.round(b2.height * 2) + ';'; }
  var nowT = Date.now();
  var typing = (nowT - ovLastInputAt) < 300 || (nowT - ovLastScrollAt) < 200;
- if (sizes !== ovLastSizes && !typing && roots.length) {
- ovLastSizes = sizes;
- ovLastGeom = '';
+ // 2.0.1.8 (12-06-2026, owner: "the emojies in keep vibrate a bit when i open a note"): 2.0.1.7 swapped every Apple image
+ // for the Windows glyph while the note animated, then back once it settled; that swap read as a shake. Now the
+ // images follow the editor on every frame of the movement (one full pass per frame, only while a box moves), so
+ // the Apple emoji never leave and nothing swaps. The loop stops itself once the boxes hold still.
+ var moving = false;
+ if (roots.length !== ovLastRootCount) {
+ // 2.0.2.0: a note opened or closed (also right after Esc, which counts as a key press).
+ ovLastRootCount = roots.length; ovStillNeed = 5; ovSettling = true; ovStill = 0; moving = true;
+ } else if (sizes !== ovLastSizes && !typing && roots.length) {
  ovStill = 0;
- // a note that just appeared may start its opening animation a few frames later: wait a little longer for it
- if (roots.length !== ovLastRootCount) { ovLastRootCount = roots.length; ovStillNeed = 5; }
- if (ovLastKey !== '~moving') {
- if (ovHighlight) ovHighlight.clear();
+ moving = true;
+ } else if (ovStill < ovStillNeed) { ovStill++; moving = true; }
+ ovLastSizes = sizes;
+ if (moving) { ovForce = true; ovSchedule(); }
+ else ovStillNeed = 2;
+ // 2.0.2.0 (12-13-2026, owner: "the emojies in keep vibrate a bit when i open a note"): measured in his Keep, a note
+ // open blocks the page's main thread for about 1.3 s (Keep builds the note) while the browser itself animates the
+ // dialog. No script can run in that time, so the Apple images stayed where the note card was and the glyphs they
+ // cover stayed transparent: the title emoji were blank, then popped in. Now, from the first frame an editor appears
+ // (before that block) until the editors hold still, the real glyphs are shown and no image is drawn; once still,
+ // one pass draws every image and hides its glyph together, in the same frame, at the same spot and size, so nothing
+ // moves and nothing goes blank. Only runs while a note opens or closes; typing and scrolling are not affected.
+ if (ovSettling) {
+ if (moving) {
+ if (ovHighlight && ovShown.length) { ovHighlight.clear(); ovShown = []; }
  ovPool.forEach(function (arr) {
- for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].__tmCss !== 'hidden') { arr[i].style.setProperty('display', 'none', 'important'); arr[i].__tmCss = 'hidden'; }
- });
- ovLastKey = '~moving';
+ for (var i = 0; i < arr.length; i++) {
+ if (arr[i] && arr[i].__tmCss !== 'hidden') { arr[i].style.setProperty('display', 'none', 'important'); arr[i].__tmCss = 'hidden'; }
  }
- ovSchedule();
+ });
+ ovLastKey = ''; ovLastGeom = '';
  return;
  }
- ovLastSizes = sizes;
- if (ovLastKey === '~moving' && ++ovStill < ovStillNeed) { ovSchedule(); return; }
- ovStillNeed = 2;
+ ovSettling = false; ovForce = true;
+ }
  if (geom === ovLastGeom && !ovForce) return;
  ovForce = false;
  ovLastGeom = geom;
@@ -742,6 +788,8 @@
  var hit = document.elementFromPoint(cx, cy);
  if (!hit || !(hit === root || root.contains(hit))) continue;
  var size = Math.min(fs * (cfg.emojiSize || 1.0), Math.max(rc.width, rc.height * 0.8));
+ var ink = ovInk(parent, token);
+ if (ink) cy = rc.top + rc.height * ink.bf + ink.mid;
  plan.push({ token: token, range: range, x: cx - size / 2, y: cy - size / 2, size: size });
  }
  }
@@ -762,9 +810,20 @@
  if (img.__tmCss !== css) { img.style.cssText = css; img.__tmCss = css; }
  if (loaded) shownRanges.push(it.range); else key += '!';
  }
- if (key !== ovLastKey && ovHighlight) {
+ // 2.0.1.9 (12-07-2026, owner: "when i copy and paste emojies in keep, i get a ghost layer"): the hidden glyph ranges
+ // are live Ranges. When Keep rewrites a field after a paste (same text, same place), those ranges collapse or point at a
+ // text node that is gone, so the glyph showed again under its Apple image while the position key stayed the same.
+ // The highlight is now also rebuilt whenever any of its ranges no longer matches the fresh ones.
+ var hlStale = shownRanges.length !== ovShown.length;
+ for (var hs = 0; !hlStale && hs < shownRanges.length; hs++) {
+ var o = ovShown[hs], nr = shownRanges[hs];
+ if (o.collapsed || o.startContainer !== nr.startContainer || o.startOffset !== nr.startOffset ||
+ o.endContainer !== nr.endContainer || o.endOffset !== nr.endOffset) hlStale = true;
+ }
+ if ((key !== ovLastKey || hlStale) && ovHighlight) {
  ovHighlight.clear();
  for (var s = 0; s < shownRanges.length; s++) ovHighlight.add(shownRanges[s]);
+ ovShown = shownRanges;
  }
  ovLastKey = key;
  // Hide pooled images that were not used this pass.
@@ -787,6 +846,7 @@
  var ovStill = 0;
  var ovStillNeed = 2;
  var ovLastRootCount = 0;
+ var ovSettling = false;
  function ovSchedule(e) {
  if (e && e.type === 'load') ovForce = true;
  if (ovQueued) return;
